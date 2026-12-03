@@ -92,7 +92,7 @@ Options, environment variables, seeds, memory and error handling are `pipeline_s
 
 ## `unsaveable_object`: values that can't be Targets as they are
 
-Models from torch, keras or h2o, and connections, break when targets stores them with `saveRDS()`. Follow `references/setup.md` during the Conversion.
+Models from torch, keras or h2o, cmdstanr fits, and connections, break when targets stores them with `saveRDS()`. Follow `references/setup.md` during the Conversion.
 
 ## `defined_later`: used before it's defined
 

@@ -28,13 +28,14 @@ coefs <- summary(model)$coefficients  # Step `model_summary`
 - **Packages:** every package the scripts attach with `library()` or `require()` goes into `tar_option_set(packages = c(...))`. Calls like `pkg::fn()` stay as they are.
 - **The Pipeline script's setup** (functions defined in the scripts, sourced helpers, `options()`, `set.seed()`, `rm()`/`gc()`, `try()`, in-house packages): follow `references/setup.md`.
 - **Input files:** use `tar_file_read(name, "path", read = reader(!!.x))`, which creates `name_file` and `name`. For a set of files found with `list.files()`, use `tarchetypes::tar_files_input(name, list.files(...))`, which tracks each file.
+- **Stan model files** (`cmdstan_model("model.stan")`, rstan's `stan(file =)`/`stan_model()`) are inputs too: `tar_target(model_file, "model.stan", format = "file")`, passed to the function that compiles it.
 - **Every file a Step reads reaches it through a file Target**, never as a path the function opens on its own. Otherwise the Pipeline can't see the file change, and the Invalidation Check reports a hidden dependency.
 - **Output files:** use `tar_file(name, write_fn(value, "path"))`, where `write_fn` writes the file, creates its folder if needed, and returns the path.
 - **Sourced helpers:** a file that only defines functions is loaded where it is, with `tar_source(c("<functions folder>", "helpers.R"))`. A helper with top-level work (reading data, setting options) is converted like any Source Script. `read.json` says which is which (`sourced_file`, `sourced_folder`).
 - **Handoff Files** (`saveRDS()` in one script, `readRDS()` in a later one) become a direct dependency between Targets. Don't write the file.
 - **Notebooks** (`.qmd`, `.Rmd`, `.md`, `.ipynb`): convert their code as `read.R` extracts it, and rewrite paths relative to the project. See `references/notebooks.md`.
 - **Loops stay inside one function** during the Conversion, branchable or not. Branching is an Enhancement.
-- **Objects that can't be stored as RDS** (torch, keras, h2o, connections) and **web inputs** are the exception to the next rule: follow `references/setup.md` during the Conversion.
+- **Objects that can't be stored as RDS** (torch, keras, cmdstanr fits, h2o, connections) and **web inputs** are the exception to the next rule: follow `references/setup.md` during the Conversion.
 - **Leave storage formats alone.** Don't set `format =`, `tar_qs()`, `tar_parquet()` or `{crew}` during a Conversion, even though the house style suggests `format = "qs"` by default. Those are Enhancements.
 
 ## Lines to drop
