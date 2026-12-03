@@ -38,6 +38,11 @@ Requires R >= 4.1 with `targets` (>= 1.12), `tarchetypes`, `callr` and `jsonlite
 
 Full notes for each version are on the [releases page](https://github.com/Athospd/targetfy/releases).
 
+### Unreleased
+- Stan: a `.stan` file compiled by `cmdstan_model()` (or rstan's `stan()`/`stan_model()`) is an input, tracked with a `format = "file"` Target. The Invalidation Check adds a comment to it, and the fit must rerun.
+- cmdstanr fits are stored with their draws (`fit$draws()` before returning). Otherwise the check reports that the stored fit can't be read back. Fits are compared by their draws.
+- New Enhancement: `stantargets::tar_stan_mcmc()`. Tested with cmdstanr 0.9.0, CmdStan 2.40.0 and stantargets 0.1.3.9000.
+
 ### [v2.1.0](https://github.com/Athospd/targetfy/releases/tag/v2.1.0) (2026-11-22)
 - Scripts that render documents become `tar_render()`/`tar_quarto()` Targets, or `tar_render_rep()`/`tar_quarto_rep()` for a loop over parameters.
 - Database and API reads are flagged, with `tar_change()` or `tar_age()`. The input-change check also changes local SQLite files.

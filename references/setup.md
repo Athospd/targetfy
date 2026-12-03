@@ -59,6 +59,7 @@ targets stores each Target with `saveRDS()` by default. Some objects only point 
 |---|---|
 | `torch` (`torch`, `luz`) | give each Target holding a model or tensor the format below |
 | `keras` (`keras`, `keras3`, `tensorflow`) | the `keras_format` below |
+| `cmdstanr` | in the function that fits, call `fit$draws()` and `try(fit$sampler_diagnostics(), silent = TRUE)` before returning `fit` (below); track the `.stan` file with a `format = "file"` Target |
 | `h2o` | save the model with `h2o.saveModel()` inside the function, and return the path from a `format = "file"` Target |
 | `xgboost` | RDS works, but may not load in another xgboost version: mention it, and offer a `tar_format()` using `xgb.save.raw()` / `xgb.load.raw()` |
 | `rJava` | keep the Java objects inside one function; return plain R values |
@@ -104,5 +105,24 @@ keras_format <- tar_format(
 )
 tar_target(net, train_net(pts), format = keras_format)
 ```
+
+A cmdstanr fit reads its draws from CSV files in the session's temporary folder, which are gone once `tar_make()` ends. Read them into the fit before it's stored, as stantargets does:
+
+```r
+fit_model <- function(model_file, obs) {
+  mod <- cmdstanr::cmdstan_model(model_file)
+  fit <- mod$sample(data = list(N = nrow(obs), x = obs$x, y = obs$y), seed = 42)
+  # The draws live in temporary CSV files: read them in so they're stored with the fit.
+  fit$draws()
+  try(fit$sampler_diagnostics(), silent = TRUE)
+  fit
+}
+list(
+  tar_target(model_file, "model.stan", format = "file"),
+  tar_target(fit, fit_model(model_file, obs))
+)
+```
+
+Keep the script's `seed` in `$sample()`: with the same seed, CmdStan gives the same draws, so the fit matches exactly. Without these two calls, the build passes, but the stored fit fails as soon as it's read back in another session, and the check reports it: "The stored cmdstanr fit can't be read back". rstan fits (`stanfit`) hold their draws in memory and need nothing. The Invalidation Check changes a `.stan` file by adding a comment: the Targets built from it must rerun, though no result changes.
 
 Define `torch_format` or `keras_format` in the Pipeline script, above `list()`. Without it, the Pipeline can still pass while the model stays in memory, then fail ("external pointer is not valid" for torch, "object is from previous session and is now invalid" for keras) as soon as a Target reads the model back from the store: on the next run, or with `memory = "transient"`. The Invalidation Check can't change a URL: it lists web inputs under `invalidation.web_inputs`, and the report says they're untested. A `format = "url"` Target is up to date right after the build as long as the server's ETag or modification time is unchanged.

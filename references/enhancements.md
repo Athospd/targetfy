@@ -18,10 +18,21 @@ Offer only the Enhancements whose condition holds, in this order:
 | Branching | a `branch_candidate` finding: a Step loops over files, groups, parameters or repetitions | by its `style`: `dynamic` → `pattern = map(...)`; `static` → `tar_map()`; `groups` → `tar_group_by()`; `replicate` → `tar_rep()` (below) | `vendor/targets-r-skill/references/branching.md` |
 | Parallel workers | branching or independent Targets mean several can run at once | `tar_option_set(controller = crew::crew_controller_local(workers = n))`; any `options()`/`Sys.setenv()` line in the setup must also go into `tar_hook_before()`, because workers don't run it (`references/setup.md`) | `vendor/targets-r-skill/references/performance.md` |
 | Render the document | a Source Script is a `.qmd` or `.Rmd` the user renders | a new copy of the notebook reads results with `tar_read()`, rendered by `tar_quarto()` or `tar_render()` (see below) | `vendor/targets-r-skill/references/literate.md` |
+| Stan workflows | the scripts compile a `.stan` file with cmdstanr and sample it (`unsaveable_object` with `object: "cmdstanr"`) | `stantargets::tar_stan_mcmc()` (or `_mle()`, `_vb()`, `_gq()`; `_rep_*()` for simulation studies) replaces the model-file, compile and fit Targets (see below) | |
 | Record packages in renv | `result.json` has `renv.missing`: the project has an `renv.lock` that doesn't record every package the Pipeline uses | `targets::tar_renv()` writes `_targets_packages.R` with a `library()` call per package, so renv finds them (see below) | |
 | Run on GitHub | the project is a git repository with a GitHub remote, and uses renv | `targets::tar_github_actions()` writes `.github/workflows/targets.yaml` (see below) | |
 
 If an Enhancement needs a package that isn't installed, offer it only together with the instruction to install that package: the user installs it, never targetfy.
+
+## Stan workflows
+
+[stantargets](https://docs.ropensci.org/stantargets/) writes the Stan Targets for you: `tar_stan_mcmc(lin, stan_files = "model.stan", data = <code for the data list>, ...)` tracks the `.stan` file, compiles it, samples, and reads the draws into the stored fit. It needs `stantargets` and `cmdstanr` (from https://stan-dev.r-universe.dev) with CmdStan installed.
+
+1. Pass the script's `$sample()` arguments through unchanged: `seed`, `chains`, `iter_warmup`, `iter_sampling`, `adapt_delta`... With the same `seed` the draws match the script exactly. Without one, stantargets derives a seed from the Target's name, and the fit is compared by structure.
+2. `data` is code, evaluated inside the `<name>_data` Target: it can use upstream Targets (`list(N = nrow(obs), y = obs$y)`).
+3. For `name = lin` and `model.stan`, it creates `lin_file_model`, `lin_lines_model`, `lin_data` and `lin_mcmc_model` (the `CmdStanMCMC` fit). With `return_draws`, `return_summary` and `return_diagnostics` left `TRUE`, it also creates `lin_draws_model`, `lin_summary_model` and `lin_diagnostics`. Several `stan_files` share one dataset, one fit per model.
+4. The Step Map: map the script's fit to `<name>_mcmc_<model>`. The summary Target adds a `.join_data` column the script's `fit$summary()` doesn't have, so keep the script's own summary as a Target reading the fit (`tar_target(summ, lin_mcmc_model$summary())`), and set `return_summary = FALSE` unless the user wants both. Data-frame Targets use `format_df = "fst_tbl"` (the `fst` package); the fit uses `format = "qs"`.
+5. Remove the Targets it replaces (the `format = "file"` model Target, the fitting function), then run the check: the Invalidation Check changes the `.stan` file, and the fit must rerun.
 
 ## Record packages in renv
 

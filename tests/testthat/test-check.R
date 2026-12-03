@@ -683,3 +683,43 @@ test_that("a keras model needs tar_format(): plain RDS breaks once it's read bac
   expect_equal(res$status, "error")
   expect_equal(res$failed_targets[[1]]$target, "pred")
 })
+
+test_that("a .stan file is an input, and cmdstanr fits are flagged", {
+  scan <- check_env$flow_scan(file.path(fixtures, "stan", "project"), "fit.R")
+  reads <- unlist(lapply(scan$statements, function(s) unlist(s$files_read)))
+  expect_true("model.stan" %in% reads)
+  objs <- vapply(finding(scan, "unsaveable_object"), function(f) f$object, "")
+  expect_true("cmdstanr" %in% objs)
+  # Model code written from R isn't a file to track.
+  st <- check_env$new_flow()
+  check_env$flow_walk(quote(cmdstanr::cmdstan_model(cmdstanr::write_stan_file(code))), st)
+  expect_length(st$dynamic_reads, 0)
+  expect_true("cmdstanr" %in% st$flags)
+})
+
+has_cmdstan <- function() requireNamespace("cmdstanr", quietly = TRUE) &&
+  !is.null(tryCatch(cmdstanr::cmdstan_path(), error = function(e) NULL))
+
+test_that("a cmdstanr fit must keep its draws, and the .stan file must be tracked", {
+  skip_if_not(has_cmdstan(), "cmdstanr or CmdStan not installed")
+  res <- run_pipeline("stan", "fit.R", "_targets.R")
+  expect_equal(res$status, "equivalent")
+  stan_input <- Filter(function(i) i$file == "model.stan", res$invalidation$inputs)
+  expect_equal(stan_input[[1]]$result, "pass")
+  res <- run_pipeline("stan", "fit.R", "targets_rds.R", invalidation = FALSE)
+  expect_equal(res$status, "not_equivalent")
+  fit <- Filter(function(t) t$target == "fit", res$targets)[[1]]
+  expect_match(fit$detail, "can't be read back")
+  res <- run_pipeline("stan", "fit.R", "targets_untracked.R")
+  expect_equal(res$status, "not_equivalent")
+  expect_match(paste(unlist(res$errors), collapse = " "), "model.stan")
+})
+
+test_that("stantargets' tar_stan_mcmc() matches the script", {
+  skip_if_not(has_cmdstan(), "cmdstanr or CmdStan not installed")
+  skip_if_not_installed("stantargets")
+  res <- run_pipeline("stan", "fit.R", "targets_stantargets.R")
+  expect_equal(res$status, "equivalent")
+  stan_input <- Filter(function(i) i$file == "model.stan", res$invalidation$inputs)
+  expect_equal(stan_input[[1]]$result, "pass")
+})

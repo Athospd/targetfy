@@ -295,13 +295,16 @@ READ_FUNS <- c("read.csv", "read.csv2", "read.table", "read.delim", "readRDS",
   "read_rds", "fread", "read_excel", "read_xlsx", "read_xls", "read_parquet",
   "read_feather", "vroom", "read_fst", "read_sav", "read_dta", "read_sas",
   "read_json", "fromJSON", "st_read", "read_sf", "read_lines", "scan")
+# Stan models compiled from a .stan file (cmdstanr, rstan): the file is an input.
+STAN_READS <- c("cmdstan_model", "stan_model", "stan")
+READ_FUNS <- c(READ_FUNS, STAN_READS)
 WRITE_FUNS <- c(write.csv = 2, write.csv2 = 2, write.table = 2, saveRDS = 2,
   writeLines = 2, write_csv = 2, write_csv2 = 2, write_tsv = 2,
   write_delim = 2, write_rds = 2, fwrite = 2, write_xlsx = 2,
   write_parquet = 2, write_feather = 2, write_json = 2, st_write = 2,
   saveWidget = 2, write_lines = 2, ggsave = 1, png = 1, pdf = 1, jpeg = 1,
   svg = 1, tiff = 1, bmp = 1, sink = 1, save = NA)
-FILE_ARGS <- c("file", "path", "filename", "con", "sink", "dsn", "txt", "x")
+FILE_ARGS <- c("file", "path", "filename", "con", "sink", "dsn", "txt", "x", "stan_file")
 BY_REFERENCE <- c("set", "setnames", "setDT", "setorder", "setorderv",
                   "setkey", "setkeyv", "setattr", "setcolorder", "setDF")
 APPLY_FUNS <- c("lapply", "sapply", "vapply", "Map", "mapply", "map",
@@ -494,11 +497,13 @@ flow_walk <- function(e, st) {
     if (is.character(a) || (is.symbol(a) && !char_only))
       st$libraries <- c(st$libraries, as.character(a))
   }
+  if (fname == "cmdstan_model") st$flags <- c(st$flags, "cmdstanr")
   if (fname %in% READ_FUNS) {
     p <- file_arg(e, 1)
     if (!is.null(p) && grepl("^(https?|ftp)://", p)) st$urls <- c(st$urls, p)
     else if (!is.null(p)) st$files_read <- c(st$files_read, p)
-    else if (length(args)) st$dynamic_reads <- c(st$dynamic_reads,
+    # stan(model_code = ...), cmdstan_model(write_stan_file(code)): code, not a file.
+    else if (length(args) && !fname %in% STAN_READS) st$dynamic_reads <- c(st$dynamic_reads,
                                                  paste(deparse(e), collapse = " "))
   }
   if (fname %in% SESSION_READS)
@@ -764,9 +769,11 @@ setup_findings <- function(project, statements) {
             where(i)))
   }
   libs <- unique(unlist(lapply(statements, function(x) x$st$libraries)))
+  if (any(vapply(statements, function(x) "cmdstanr" %in% x$st$flags, TRUE)))
+    libs <- union(libs, "cmdstanr")   # cmdstanr::cmdstan_model() without library()
   special <- list(
     torch = c("torch", "luz"), keras = c("keras", "keras3", "tensorflow"),
-    h2o = "h2o", xgboost = "xgboost", rJava = "rJava")
+    cmdstanr = "cmdstanr", h2o = "h2o", xgboost = "xgboost", rJava = "rJava")
   for (kind in names(special)) {
     hit <- intersect(libs, special[[kind]])
     if (!length(hit)) next
@@ -780,6 +787,12 @@ setup_findings <- function(project, statements) {
             "`", hit[[1]], "` models can't be saved as plain RDS. Give the Targets that hold ",
             "them a `tar_format()` that uses `keras3::save_model()` and `keras3::load_model()`, ",
             "during the Conversion."),
+          cmdstanr = paste0(
+            "cmdstanr fits keep their draws in temporary CSV files, gone once the R session ",
+            "ends, so a stored fit can't be read back. In the function that fits, call ",
+            "`fit$draws()` and `try(fit$sampler_diagnostics(), silent = TRUE)` before ",
+            "returning `fit`, and track the `.stan` file with a `format = \"file\"` Target ",
+            "passed to `cmdstan_model()` (see references/setup.md), during the Conversion."),
           h2o = paste0(
             "h2o models live in the h2o cluster, not in R. Save them with `h2o.saveModel()` ",
             "inside the function and make the saved path a `format = \"file\"` Target."),
@@ -1117,7 +1130,13 @@ run_scripts_session <- function(wd, specs, names, out) {
   }
   present <- names[vapply(names, exists, logical(1), envir = globalenv(),
                           inherits = FALSE)]
-  saveRDS(mget(present, envir = globalenv()), out)
+  objs <- mget(present, envir = globalenv())
+  # A cmdstanr fit reads its draws from temporary files this session deletes.
+  for (x in Filter(function(x) inherits(x, "CmdStanFit"), objs)) {
+    try(x$draws(), silent = TRUE)
+    try(x$sampler_diagnostics(), silent = TRUE)
+  }
+  saveRDS(objs, out)
   list(failure = failure, present = present, display_errors = display_errors)
 }
 
@@ -1409,6 +1428,8 @@ load_globals <- function(wd, pipeline = "_targets.R") {
 KEEP_ATTRS <- c("names", "dim", "dimnames", "row.names", "class", "levels")
 
 normalize <- function(x) {
+  # A cmdstanr fit (an R6 environment) is compared by its draws.
+  if (inherits(x, "CmdStanFit")) return(tryCatch(unclass(x$draws()), error = function(e) NULL))
   if (is.environment(x) || is.function(x)) return(NULL)
   if (inherits(x, "formula")) return(paste(deparse(x), collapse = " "))
   at <- attributes(x)
@@ -1445,7 +1466,10 @@ structure_match <- function(a, b) identical(structure_of(a), structure_of(b))
 # what it thinks is outdated. A Step whose value changes while its Target
 # stays up to date is a hidden dependency: the Pipeline would go stale.
 
-PERTURB_EXT <- c("csv", "tsv", "txt", "dat", "rds", "sqlite", "sqlite3", "db")
+PERTURB_EXT <- c("csv", "tsv", "txt", "dat", "rds", "sqlite", "sqlite3", "db", "stan")
+# Model code read from a file: a change (a comment) needn't change any
+# result, but the Targets built from it must still rerun.
+CODE_EXT <- "stan"
 NOT_INPUT <- c("^R/", "^R_targets/", "^renv/", "^\\.", "(^|/)DESCRIPTION$",
                "(^|/)NAMESPACE$", "\\.Rproj$", "^targetfy-")
 
@@ -1453,6 +1477,10 @@ NOT_INPUT <- c("^R/", "^R_targets/", "^renv/", "^\\.", "(^|/)DESCRIPTION$",
 # FALSE when the file can't be changed safely.
 perturb_file <- function(path) {
   ext <- tolower(tools::file_ext(path))
+  if (ext %in% CODE_EXT) {
+    cat("\n// changed by the targetfy check\n", file = path, append = TRUE)
+    return(TRUE)
+  }
   if (ext %in% c("csv", "tsv", "txt", "dat")) {
     l <- readLines(path, warn = FALSE)
     nz <- which(nzchar(trimws(l)))
@@ -1568,12 +1596,14 @@ invalidation_check <- function(project, scripts, files, root, pipe_dir,
       targets::tar_outdated(script = pipeline, store = store, reporter = "silent"),
       error = function(e) character()))
     err <- build_pipeline(pdir, script = pipeline, store = store)
+    is_code <- tolower(tools::file_ext(f)) %in% CODE_EXT
     rows <- list()
     for (t in mapped) {
       step <- target_map[[t]]
       changed <- step %in% changed_steps
       reran <- t %in% outdated
-      verdict <- if (isTRUE(stochastic[t])) "stochastic"
+      verdict <- if (is_code) (if (reran) "reran" else "unaffected")
+        else if (isTRUE(stochastic[t])) "stochastic"
         else if (changed && !reran) "hidden_dependency"
         else if (!changed && reran) "extra_rerun"
         else if (changed) "reran"
@@ -1587,11 +1617,17 @@ invalidation_check <- function(project, scripts, files, root, pipe_dir,
     entry$targets <- rows
     bad <- vapply(rows, function(r) r$result %in% c("hidden_dependency",
                                                      "mismatch_after_change"), TRUE)
+    untracked_code <- is_code && identical(entry$origin, "read by the code") &&
+      !length(intersect(outdated, mapped))
     entry$result <- if (!is.null(err)) "error"
-      else if (any(bad)) "fail"
+      else if (any(bad) || untracked_code) "fail"
       else if (!length(changed_steps) && !length(intersect(outdated, mapped))) "unused"
       else "pass"
     if (!is.null(err)) entry$detail <- paste("Pipeline failed with the changed file:", err)
+    else if (untracked_code) entry$detail <- sprintf(paste(
+      "Hidden dependency: the scripts compile %s, but changing it reruns nothing in the",
+      "Pipeline. Track it with tar_target(<name>_file, \"%s\", format = \"file\")",
+      "passed to cmdstan_model(), or use stantargets (stan_files = ...)."), f, f)
     out[[length(out) + 1]] <- entry
     unlink(c(sdir, pdir), recursive = TRUE)
   }
@@ -1799,9 +1835,17 @@ targetfy_check <- function(project, scripts, map = list(), mode = "equivalence",
     } else {
       value <- read_target(pipe_dir, name, store)
       expected <- script_objects[[step]]
+      unread <- if (inherits(value, "CmdStanFit"))
+        tryCatch({ value$draws(); NULL }, error = function(e) conditionMessage(e))
       # An exact match counts even for a stochastic Target: the Conversion
       # reproduced the script's random draws (set.seed() in the function).
-      if (values_match(value, expected)) {
+      if (!is.null(unread)) {
+        entry$result <- "mismatch"
+        entry$detail <- paste(
+          "The stored cmdstanr fit can't be read back:", unread, "- in the function",
+          "that fits, call fit$draws() and try(fit$sampler_diagnostics(), silent = TRUE)",
+          "before returning fit, so the draws are stored with it.")
+      } else if (values_match(value, expected)) {
         entry$result <- "match"
       } else {
         if (!entry$stochastic) {
@@ -1837,6 +1881,10 @@ targetfy_check <- function(project, scripts, map = list(), mode = "equivalence",
     length(m) == 2 && any(file.exists(file.path(project,
       paste0(m[[2]], c(".qmd", ".Rmd", ".rmd", ".md", ".ipynb")))))
   }
+  # CmdStan compiles model.stan to model(.exe) beside it: a build artifact.
+  is_stan_exe <- function(f) tolower(tools::file_ext(f)) %in% c("", "exe") &&
+    file.exists(file.path(project, paste0(tools::file_path_sans_ext(f), ".stan")))
+  script_written <- Filter(Negate(is_stan_exe), script_written)
   support <- Filter(is_render_support, script_written)
   if (length(support)) result$render_support_files <- length(support)
   for (f in setdiff(script_written, support)) {
@@ -1903,7 +1951,8 @@ targetfy_check <- function(project, scripts, map = list(), mode = "equivalence",
       if (length(wrong)) result$errors <- c(result$errors, list(sprintf(
         "After changing %s, %s reran but no longer match the scripts.", inp$file,
         paste0("`", vapply(wrong, function(r) r$target, ""), "`", collapse = ", "))))
-      if (identical(inp$result, "error")) result$errors <- c(result$errors, list(inp$detail))
+      if (inp$result %in% c("error", "fail") && !is.null(inp$detail))
+        result$errors <- c(result$errors, list(inp$detail))
       if (inp$result %in% c("fail", "error")) bad <- TRUE
     }
   }
