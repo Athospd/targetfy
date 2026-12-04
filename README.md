@@ -42,6 +42,8 @@ Full notes for each version are on the [releases page](https://github.com/Athosp
 - Stan: a `.stan` file compiled by `cmdstan_model()` (or rstan's `stan()`/`stan_model()`) is an input, tracked with a `format = "file"` Target. The Invalidation Check adds a comment to it, and the fit must rerun.
 - cmdstanr fits are stored with their draws (`fit$draws()` before returning). Otherwise the check reports that the stored fit can't be read back. Fits are compared by their draws.
 - New Enhancement: `stantargets::tar_stan_mcmc()`. Tested with cmdstanr 0.9.0, CmdStan 2.40.0 and stantargets 0.1.3.9000.
+- Plot Targets return the plot object, not an image path. An image the script writes is saved from that object by a separate file Target.
+- ggplots are compared by what they draw: each layer's data and the labels. Before, ggplot2 4's S7 plots all compared as equal.
 
 ### [v2.1.0](https://github.com/Athospd/targetfy/releases/tag/v2.1.0) (2026-11-22)
 - Scripts that render documents become `tar_render()`/`tar_quarto()` Targets, or `tar_render_rep()`/`tar_quarto_rep()` for a loop over parameters.

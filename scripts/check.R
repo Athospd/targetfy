@@ -1430,6 +1430,13 @@ KEEP_ATTRS <- c("names", "dim", "dimnames", "row.names", "class", "levels")
 normalize <- function(x) {
   # A cmdstanr fit (an R6 environment) is compared by its draws.
   if (inherits(x, "CmdStanFit")) return(tryCatch(unclass(x$draws()), error = function(e) NULL))
+  # A ggplot (an S7 object in ggplot2 >= 4) is compared by what it draws:
+  # each layer's computed data, and its labels.
+  if (inherits(x, "ggplot")) return(tryCatch({
+    b <- ggplot2::ggplot_build(x)
+    labs <- if (exists("get_labs", asNamespace("ggplot2"))) ggplot2::get_labs(x) else x$labels
+    list(data = lapply(b$data, as.data.frame), labels = unclass(labs))
+  }, error = function(e) paste("ggplot_build() failed:", conditionMessage(e))))
   if (is.environment(x) || is.function(x)) return(NULL)
   if (inherits(x, "formula")) return(paste(deparse(x), collapse = " "))
   at <- attributes(x)
@@ -1442,7 +1449,8 @@ normalize <- function(x) {
 }
 
 values_match <- function(a, b) {
-  isTRUE(all.equal(normalize(a), normalize(b)))
+  # all.equal() warns on factors of different lengths; a mismatch is enough.
+  isTRUE(suppressWarnings(all.equal(normalize(a), normalize(b))))
 }
 
 structure_of <- function(x) {
