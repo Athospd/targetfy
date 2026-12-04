@@ -723,3 +723,25 @@ test_that("stantargets' tar_stan_mcmc() matches the script", {
   stan_input <- Filter(function(i) i$file == "model.stan", res$invalidation$inputs)
   expect_equal(stan_input[[1]]$result, "pass")
 })
+
+test_that("ggplots are compared by what they draw", {
+  skip_if_not_installed("ggplot2")
+  mk <- function(d, geom = ggplot2::geom_point()) ggplot2::ggplot(d, ggplot2::aes(x, y)) + geom
+  d <- data.frame(x = 1:3, y = c(2, 1, 3))
+  expect_true(check_env$values_match(mk(d), mk(d)))
+  expect_false(check_env$values_match(mk(d), mk(d, ggplot2::geom_line())))
+  expect_false(check_env$values_match(mk(d), mk(transform(d, y = y + 1))))
+  expect_false(check_env$values_match(mk(d), mk(d) + ggplot2::labs(title = "t")))
+})
+
+test_that("a plot Target returns the plot; the image file is saved from it", {
+  skip_if_not_installed("ggplot2")
+  res <- run_pipeline("plots", "sales.R", "_targets.R")
+  expect_equal(res$status, "equivalent")
+  plot <- Filter(function(t) t$target == "revenue_plot", res$targets)[[1]]
+  expect_equal(plot$result, "match")
+  expect_equal(res$files[[1]]$file, "revenue.png")
+  # Returning only the file's path loses the plot the script built.
+  res <- run_pipeline("plots", "sales.R", "targets_path.R", invalidation = FALSE)
+  expect_equal(res$status, "not_equivalent")
+})

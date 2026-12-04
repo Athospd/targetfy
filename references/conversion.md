@@ -31,6 +31,16 @@ coefs <- summary(model)$coefficients  # Step `model_summary`
 - **Stan model files** (`cmdstan_model("model.stan")`, rstan's `stan(file =)`/`stan_model()`) are inputs too: `tar_target(model_file, "model.stan", format = "file")`, passed to the function that compiles it.
 - **Every file a Step reads reaches it through a file Target**, never as a path the function opens on its own. Otherwise the Pipeline can't see the file change, and the Invalidation Check reports a hidden dependency.
 - **Output files:** use `tar_file(name, write_fn(value, "path"))`, where `write_fn` writes the file, creates its folder if needed, and returns the path.
+- **Plots are objects first.** A Step that builds a plot returns the plot object (a ggplot, a patchwork, an htmlwidget), not the path of an image file. The Target can then be read, shown in a report, combined with other plots and compared with the script's. When the script also writes the image (`ggsave()`, `png()` + `print()`), add a separate file Target that saves the object:
+
+  ```r
+  tar_target(revenue_plot, plot_revenue(sales)),                       # the ggplot
+  tar_file(revenue_png, save_plot(revenue_plot, "out/revenue.png"))    # ggsave() it, return the path
+  ```
+
+  Never make the file Target the plot's only output, as in `tar_file(revenue_plot, write_revenue_plot(sales, "out/revenue.png"))`. Map the script's plot variable to the object Target. The check compares ggplots by what they draw (each layer's data, and the labels).
+  - Base graphics (`plot()`, `hist()`, `barplot()`) draw on a device and return nothing to store. Keep the file Target for them, and tell the user that the chart in ggplot2 would give a Target they can read. Don't rewrite the chart.
+  - magick images point at memory outside R and can't be stored as RDS. Keep them as files.
 - **Sourced helpers:** a file that only defines functions is loaded where it is, with `tar_source(c("<functions folder>", "helpers.R"))`. A helper with top-level work (reading data, setting options) is converted like any Source Script. `read.json` says which is which (`sourced_file`, `sourced_folder`).
 - **Handoff Files** (`saveRDS()` in one script, `readRDS()` in a later one) become a direct dependency between Targets. Don't write the file.
 - **Notebooks** (`.qmd`, `.Rmd`, `.md`, `.ipynb`): convert their code as `read.R` extracts it, and rewrite paths relative to the project. See `references/notebooks.md`.
